@@ -1,0 +1,50 @@
+name: Extract uploaded Artique project
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  extract:
+    if: contains(github.event.head_commit.message, 'Upload project archive') || contains(github.event.head_commit.message, 'Add files via upload')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Extract project into repository root
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=( *.zip )
+          if [ ${#archives[@]} -eq 0 ]; then
+            echo "No ZIP archive found."
+            exit 0
+          fi
+          mkdir -p /tmp/artique-project
+          unzip -q -o "${archives[0]}" -d /tmp/artique-project
+          PROJECT_ROOT=""
+          while IFS= read -r -d '' candidate; do
+            if [ -f "$candidate/package.json" ] && [ -d "$candidate/app" ]; then
+              PROJECT_ROOT="$candidate"
+              break
+            fi
+          done < <(find /tmp/artique-project -type f -name package.json -printf '%h\0')
+          if [ -z "$PROJECT_ROOT" ]; then
+            echo "Could not find package.json and app/ in the uploaded ZIP."
+            find /tmp/artique-project -maxdepth 3 -type d
+            exit 1
+          fi
+          rsync -a --exclude='.git' "$PROJECT_ROOT"/ ./
+          rm -f "${archives[0]}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No extracted changes."
+            exit 0
+          fi
+          git commit -m "Extract Artique Wear application into repository root"
+          git push origin main
